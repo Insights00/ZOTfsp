@@ -1,0 +1,323 @@
+"""
+Study Partner Matching Bot (Telegram)
+
+Flow:
+  /start  -> collect Name, Phone number, Course (one question at a time)
+  /find   -> show other waiting students in the same course as inline buttons
+             tapping one sends both students each other's name + phone and
+             marks them as matched
+  /status -> show your current application / match
+  /cancel -> cancel whatever you're in the middle of
+  /reset  -> if matched, un-match and go back to waiting
+
+Storage: SQLite (db.py). Run `python bot.py` with BOT_TOKEN set (see .env.example).
+"""
+
+import logging
+import os
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+from dotenv import load_dotenv
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardRemove, Update
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    ConversationHandler,
+    MessageHandler,
+    filters,
+)
+
+import db
+
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
+)
+logger = logging.getLogger(__name__)
+
+# Conversation states
+NAME, PHONE, COURSE = range(3)
+
+PHONE_RE = re.compile(r"^\+?[0-9][0-9 \-]{6,14}[0-9]$")
+
+
+# ----------------------------------------------------------------------------
+# Application flow: /start -> name -> phone -> course
+# ----------------------------------------------------------------------------
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    existing = db.get_student(update.effective_user.id)
+    if existing and existing["status"] == "matched":
+        await update.message.reply_text(
+            "You're already matched with a study partner! Use /status to see them, "
+            "or /reset if you'd like to find a different partner."
+        )
+        return ConversationHandler.END
+
+    await update.message.reply_text(
+        "Welcome to the Study Partner bot! 👋\n\n"
+        "Let's get you set up. First, what's your full name?",
+        reply_markup=ReplyKeyboardRemove(),
+    )
+    return NAME
+
+
+async def receive_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    name = update.message.text.strip()
+    if not name or len(name) > 100:
+        await update.message.reply_text("Please send a valid name.")
+        return NAME
+    context.user_data["name"] = name
+    await update.message.reply_text(
+        "Great. What's your phone number? (e.g. +2348012345678)"
+    )
+    return PHONE
+
+
+async def receive_phone(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    phone = update.message.text.strip()
+    if not PHONE_RE.match(phone):
+        await update.message.reply_text(
+            "That doesn't look like a valid phone number. Please try again, "
+            "e.g. +2348012345678"
+        )
+        return PHONE
+    context.user_data["phone"] = phone
+    await update.message.reply_text("And finally, which course are you studying for?")
+    return COURSE
+
+
+async def receive_course(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    course = update.message.text.strip()
+    if not course or len(course) > 100:
+        await update.message.reply_text("Please send a valid course name.")
+        return COURSE
+
+    user = update.effective_user
+    db.upsert_student(
+        telegram_id=user.id,
+        name=context.user_data["name"],
+        phone=context.user_data["phone"],
+        course=course,
+    )
+    await update.message.reply_text(
+        f"You're all set, {context.user_data['name']}!\n\n"
+        f"Course: {course}\n\n"
+        "Use /find to see other students waiting for a study partner in your course."
+    )
+    context.user_data.clear()
+    return ConversationHandler.END
+
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    context.user_data.clear()
+    await update.message.reply_text(
+        "Cancelled. Send /start whenever you're ready to apply.",
+        reply_markup=ReplyKeyboardRemove(),
+    )
+    return ConversationHandler.END
+
+
+# ----------------------------------------------------------------------------
+# /find — list waiting students in the same course, pick one to match with
+# ----------------------------------------------------------------------------
+
+async def find(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    me = db.get_student(user.id)
+
+    if not me:
+        await update.message.reply_text("You haven't applied yet — send /start first.")
+        return
+
+    if me["status"] == "matched":
+        await update.message.reply_text(
+            "You're already matched. Use /status to see your partner, or /reset to look again."
+        )
+        return
+
+    candidates = db.list_waiting_in_course(me["course"], exclude_telegram_id=user.id)
+    if not candidates:
+        await update.message.reply_text(
+            f"No one else is waiting for a partner in \"{me['course_display']}\" right now. "
+            "Check back later, or ask a classmate to apply with /start!"
+        )
+        return
+
+    buttons = [
+        [InlineKeyboardButton(c["name"], callback_data=f"pick:{c['telegram_id']}")]
+        for c in candidates
+    ]
+    await update.message.reply_text(
+        f"Students waiting for a partner in \"{me['course_display']}\":",
+        reply_markup=InlineKeyboardMarkup(buttons),
+    )
+
+
+async def pick_partner(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+
+    me_id = query.from_user.id
+    partner_id = int(query.data.split(":", 1)[1])
+
+    me = db.get_student(me_id)
+    partner = db.get_student(partner_id)
+
+    if not me or me["status"] != "waiting":
+        await query.edit_message_text("You're not currently waiting for a match.")
+        return
+    if not partner or partner["status"] != "waiting":
+        await query.edit_message_text(
+            "Sorry, that student just matched with someone else. Send /find to see who's left."
+        )
+        return
+
+    ok = db.match_students(me_id, partner_id)
+    if not ok:
+        await query.edit_message_text(
+            "Sorry, that student just matched with someone else. Send /find to see who's left."
+        )
+        return
+
+    await query.edit_message_text(f"You're matched with {partner['name']}! 🎉")
+
+    await context.bot.send_message(
+        chat_id=me_id,
+        text=(
+            f"You're matched with your study partner! 🎉\n\n"
+            f"Name: {partner['name']}\n"
+            f"Phone: {partner['phone']}\n"
+            f"Course: {partner['course_display']}"
+        ),
+    )
+    await context.bot.send_message(
+        chat_id=partner_id,
+        text=(
+            f"You've been matched with a study partner! 🎉\n\n"
+            f"Name: {me['name']}\n"
+            f"Phone: {me['phone']}\n"
+            f"Course: {me['course_display']}"
+        ),
+    )
+
+
+# ----------------------------------------------------------------------------
+# /status and /reset
+# ----------------------------------------------------------------------------
+
+async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    me = db.get_student(update.effective_user.id)
+    if not me:
+        await update.message.reply_text("You haven't applied yet — send /start first.")
+        return
+
+    if me["status"] == "waiting":
+        await update.message.reply_text(
+            f"Name: {me['name']}\nCourse: {me['course_display']}\n"
+            "Status: waiting for a match. Use /find to see who's available."
+        )
+    else:
+        partner = db.get_student(me["matched_with"])
+        partner_line = (
+            f"Partner: {partner['name']} ({partner['phone']})"
+            if partner
+            else "Partner: (no longer available)"
+        )
+        await update.message.reply_text(
+            f"Name: {me['name']}\nCourse: {me['course_display']}\n"
+            f"Status: matched\n{partner_line}\n\nUse /reset to find a different partner."
+        )
+
+
+async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user_id = update.effective_user.id
+    me = db.get_student(user_id)
+    if not me:
+        await update.message.reply_text("You haven't applied yet — send /start first.")
+        return
+
+    if me["status"] != "matched":
+        await update.message.reply_text("You're already waiting. Use /find to see candidates.")
+        return
+
+    partner_id = db.unmatch_student(user_id)
+    await update.message.reply_text("You've been unmatched. Send /find to look for a new partner.")
+    if partner_id:
+        await context.bot.send_message(
+            chat_id=partner_id,
+            text="Your study partner unmatched from you. Send /find to look for a new partner.",
+        )
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.message.reply_text(
+        "/start - apply with your name, phone and course\n"
+        "/find - see others waiting in your course and pick a partner\n"
+        "/status - see your application / current match\n"
+        "/reset - unmatch and look for someone else\n"
+        "/cancel - cancel the application you're filling in"
+    )
+
+
+class _HealthHandler(BaseHTTPRequestHandler):
+    """Bare-bones HTTP endpoint so hosts that expect a listening port (e.g. Pxxl,
+    Render) see the app as healthy. The bot itself talks to Telegram via polling,
+    not HTTP, so this does nothing except answer "OK"."""
+
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"OK")
+
+    def log_message(self, format, *args):  # silence noisy request logging
+        pass
+
+
+def _start_health_server():
+    port = int(os.environ.get("PORT", "8080"))
+    server = HTTPServer(("0.0.0.0", port), _HealthHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    logger.info("Health check server listening on port %s", port)
+
+
+def main() -> None:
+    load_dotenv()
+    token = os.environ.get("BOT_TOKEN")
+    if not token:
+        raise SystemExit(
+            "BOT_TOKEN environment variable is not set. See .env.example / README.md."
+        )
+
+    _start_health_server()
+    db.init_db(os.environ.get("DB_PATH", "study_partners.db"))
+
+    application = Application.builder().token(token).build()
+
+    conv_handler = ConversationHandler(
+        entry_points=[CommandHandler("start", start)],
+        states={
+            NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_name)],
+            PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_phone)],
+            COURSE: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_course)],
+        },
+        fallbacks=[CommandHandler("cancel", cancel)],
+    )
+
+    application.add_handler(conv_handler)
+    application.add_handler(CommandHandler("find", find))
+    application.add_handler(CommandHandler("status", status))
+    application.add_handler(CommandHandler("reset", reset))
+    application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CallbackQueryHandler(pick_partner, pattern=r"^pick:\d+$"))
+
+    logger.info("Bot starting...")
+    application.run_polling(allowed_updates=Update.ALL_TYPES)
+
+
+if __name__ == "__main__":
+    main()
