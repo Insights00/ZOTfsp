@@ -16,8 +16,6 @@ Storage: SQLite (db.py). Run `python bot.py` with BOT_TOKEN set (see .env.exampl
 import logging
 import os
 import re
-import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from dotenv import load_dotenv
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardRemove, Update
@@ -263,39 +261,10 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     )
 
 
-class _HealthHandler(BaseHTTPRequestHandler):
-    """Bare-bones HTTP endpoint so hosts that expect a listening port (e.g. Pxxl,
-    Render) see the app as healthy. The bot itself talks to Telegram via polling,
-    not HTTP, so this does nothing except answer "OK"."""
-
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"OK")
-
-    def log_message(self, format, *args):  # silence noisy request logging
-        pass
-
-
-def _start_health_server():
-    port = int(os.environ.get("PORT", "8080"))
-    server = HTTPServer(("0.0.0.0", port), _HealthHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    logger.info("Health check server listening on port %s", port)
-
-
-def main() -> None:
-    load_dotenv()
-    token = os.environ.get("BOT_TOKEN")
-    if not token:
-        raise SystemExit(
-            "BOT_TOKEN environment variable is not set. See .env.example / README.md."
-        )
-
-    _start_health_server()
-    db.init_db(os.environ.get("DB_PATH", "study_partners.db"))
-
+def build_application(token: str) -> Application:
+    """Create the python-telegram-bot Application with all handlers wired up.
+    Does NOT start polling — callers decide how to run it (see main() below
+    for a simple standalone run, or app.py for running under Uvicorn)."""
     application = Application.builder().token(token).build()
 
     conv_handler = ConversationHandler(
@@ -314,8 +283,23 @@ def main() -> None:
     application.add_handler(CommandHandler("reset", reset))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CallbackQueryHandler(pick_partner, pattern=r"^pick:\d+$"))
+    return application
 
-    logger.info("Bot starting...")
+
+def main() -> None:
+    """Standalone run for local testing: `python bot.py`. Not used by Pxxl —
+    Pxxl runs app.py under Uvicorn instead (see app.py and the README)."""
+    load_dotenv()
+    token = os.environ.get("BOT_TOKEN")
+    if not token:
+        raise SystemExit(
+            "BOT_TOKEN environment variable is not set. See .env.example / README.md."
+        )
+
+    db.init_db(os.environ.get("DB_PATH", "study_partners.db"))
+    application = build_application(token)
+
+    logger.info("Bot starting (standalone polling mode)...")
     application.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
