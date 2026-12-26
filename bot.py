@@ -28,6 +28,7 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
+from telegram.request import HTTPXRequest
 
 import db
 
@@ -265,7 +266,16 @@ def build_application(token: str) -> Application:
     """Create the python-telegram-bot Application with all handlers wired up.
     Does NOT start polling — callers decide how to run it (see main() below
     for a simple standalone run, or app.py for running under Uvicorn)."""
-    application = Application.builder().token(token).build()
+    # Longer timeouts than the library default (5s): free hosts like Render
+    # can be slow to open a network connection right after waking from an
+    # idle sleep, and the default was too short for that first request.
+    request = HTTPXRequest(
+        connect_timeout=20.0,
+        read_timeout=20.0,
+        write_timeout=20.0,
+        pool_timeout=20.0,
+    )
+    application = Application.builder().token(token).request(request).build()
 
     conv_handler = ConversationHandler(
         entry_points=[CommandHandler("start", start)],
