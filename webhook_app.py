@@ -20,6 +20,8 @@ How PythonAnywhere wires this up:
 import asyncio
 import logging
 import os
+import pathlib
+import socket
 import threading
 
 from dotenv import load_dotenv
@@ -29,7 +31,23 @@ from telegram import Update
 import db
 from bot import build_application
 
-load_dotenv()
+# Some free-tier hosts offer IPv6 addresses that are advertised but not
+# actually routable, which makes outbound HTTPS connections hang for the
+# full timeout instead of failing fast and falling back to IPv4. Forcing
+# IPv4-only DNS resolution for the whole process avoids that hang.
+_original_getaddrinfo = socket.getaddrinfo
+
+
+def _ipv4_only_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    return _original_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
+
+
+socket.getaddrinfo = _ipv4_only_getaddrinfo
+
+# Load .env from the same folder as this file, not whatever directory the
+# web server happens to start in (which is why plain load_dotenv() silently
+# found nothing when run as a PythonAnywhere WSGI app).
+load_dotenv(pathlib.Path(__file__).resolve().parent / ".env")
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
