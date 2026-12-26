@@ -57,8 +57,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         return ConversationHandler.END
 
     await update.message.reply_text(
-        "Welcome to the Study Partner bot! 👋\n\n"
-        "Let's get you set up. First, what's your full name?",
+        "Welcome to Zenith Online Tutorial Study Partner bot, Scholar! 👋\n\n"
+        "Let's get you set up. First, What is your full name?",
         reply_markup=ReplyKeyboardRemove(),
     )
     return NAME
@@ -71,7 +71,7 @@ async def receive_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
         return NAME
     context.user_data["name"] = name
     await update.message.reply_text(
-        "Great. What's your phone number? (e.g. +2348012345678)"
+        "That's nice. What is your phone number? (e.g. +2348012345678)"
     )
     return PHONE
 
@@ -85,7 +85,7 @@ async def receive_phone(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
         )
         return PHONE
     context.user_data["phone"] = phone
-    await update.message.reply_text("And finally, which course are you studying for?")
+    await update.message.reply_text("And finally, Which course are you aspiring for?")
     return COURSE
 
 
@@ -103,9 +103,9 @@ async def receive_course(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         course=course,
     )
     await update.message.reply_text(
-        f"You're all set, {context.user_data['name']}!\n\n"
+        f"You're all set, Zenite, {context.user_data['name']}!\n\n"
         f"Course: {course}\n\n"
-        "Use /find to see other students waiting for a study partner in your course."
+        "Use /find to see other students waiting for a study partner in the same course with you."
     )
     context.user_data.clear()
     return ConversationHandler.END
@@ -142,7 +142,7 @@ async def find(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not candidates:
         await update.message.reply_text(
             f"No one else is waiting for a partner in \"{me['course_display']}\" right now. "
-            "Check back later, or ask a classmate to apply with /start!"
+            "Check back later, or ask a fellow Zenith Student to apply with /start!"
         )
         return
 
