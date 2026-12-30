@@ -4,10 +4,11 @@ Study Partner Matching — website version (no Telegram, no SQL database).
 Flask serves:
   GET  /                -> the single-page website (static/index.html)
   POST /api/apply       -> submit name/phone/course, saved as a row in your
-                            Google Sheet
-  GET  /api/status      -> look up an applicant by phone
-  GET  /api/candidates  -> other students waiting in the same course
-  POST /api/match       -> pick a partner; marks both matched in the sheet
+                            Google Sheet, and auto-matched right away
+                            (same course preferred, any other waiting
+                            student as a fallback)
+  GET  /api/status      -> look up an applicant by phone (used by the
+                            personal, shareable status link)
   POST /api/reset       -> unmatch and go back to waiting
 
 Run locally with:   python3 web_app.py
@@ -70,40 +71,21 @@ def apply():
         return jsonify({"error": "Please enter a valid course."}), 400
 
     student = db.upsert_student(phone=phone, name=name, course=course)
-    return jsonify({"student": student})
 
+    # Try to auto-match right away: prefer someone in the same course, but
+    # don't leave the student waiting forever if nobody else is taking that
+    # course yet — fall back to anyone else currently waiting.
+    same_course_candidates = db.list_waiting_in_course(course, exclude_phone=phone)
+    candidates = same_course_candidates or db.list_waiting_any(exclude_phone=phone)
 
-@flask_app.get("/api/candidates")
-def candidates():
-    phone = _clean_phone(request.args.get("phone"))
-    if not phone:
-        return jsonify({"error": "phone is required"}), 400
+    matched_partner = None
+    for candidate in candidates:
+        if db.match_students(phone, candidate["phone"]):
+            matched_partner = db.find_by_phone(candidate["phone"])
+            student = db.find_by_phone(phone)  # refresh: now "matched"
+            break
 
-    me = db.find_by_phone(phone)
-    if not me:
-        return jsonify({"error": "No application found for that phone number."}), 404
-    if me["status"] != "waiting":
-        return jsonify({"error": "You're already matched."}), 400
-
-    others = db.list_waiting_in_course(me["course"], exclude_phone=phone)
-    return jsonify({"course": me["course"], "candidates": others})
-
-
-@flask_app.post("/api/match")
-def match():
-    data = request.get_json(force=True, silent=True) or {}
-    phone = _clean_phone(data.get("phone"))
-    partner_phone = _clean_phone(data.get("partner_phone"))
-
-    if not phone or not partner_phone:
-        return jsonify({"error": "phone and partner_phone are required"}), 400
-
-    ok = db.match_students(phone, partner_phone)
-    if not ok:
-        return jsonify({"error": "That student just matched with someone else. Refresh and try another."}), 409
-
-    partner = db.find_by_phone(partner_phone)
-    return jsonify({"partner": partner})
+    return jsonify({"student": student, "partner": matched_partner})
 
 
 @flask_app.post("/api/reset")
