@@ -111,6 +111,19 @@ def upsert_student(phone: str, name: str, course: str):
     }
 
 
+def list_waiting_any(exclude_phone: str, order_by_oldest: bool = True) -> list:
+    """Every other student currently waiting, any course. Oldest first, so
+    people who've been waiting longest get matched first."""
+    out = [
+        record
+        for _row_num, record in _all_records()
+        if record["status"] == "waiting" and record["phone"] != exclude_phone
+    ]
+    if order_by_oldest:
+        out.sort(key=lambda r: r["created_at"])
+    return out
+
+
 def list_waiting_in_course(course: str, exclude_phone: str) -> list:
     course_key = course.strip().lower()
     out = []
