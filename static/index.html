@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Study Partner Finder</title>
+<title>Zenith Study Partner Match</title>
 <style>
   :root {
     --bg: #f4f6fb;
@@ -183,14 +183,15 @@ function whatsappLink(partnerPhone, message) {
 }
 
 function introMessage(myName, course, partnerName) {
-  return `Hi ${partnerName}, my name is ${myName}. I'm an aspirant of ${course}, and you were matched to be my study partner!
+  return `Hi ${partnerName}, My name is ${myName}. I'm an aspirant of ${course}, and you were matched to be my study partner!
 
 A few tips to help us make the most of it:
-- Agree on a regular schedule (e.g. twice a week) and stick to it
-- Set a clear goal for each session
-- Share notes, resources and past questions
-- Take turns explaining concepts out loud — teaching is the best way to learn
-- Check in on each other's progress and keep each other accountable
+- Agree on a regular schedule (e.g. twice a week) and stick to it.
+- Set a clear goal for each session.
+- Share notes, resources and past questions.
+- Take turns explaining concepts out loud, teaching is the best way to learn.
+- Check in on each other's progress and keep each other accountable.
+- Help each other with the 4AM reading club.
 
 Looking forward to studying together! 🎓`;
 }
@@ -220,19 +221,19 @@ function renderApplyForm(errorMsg) {
   app.innerHTML = "";
   app.appendChild(el(`
     <div>
-      <h1>Find a Study Partner</h1>
-      <p class="subtitle">Enter your details and we'll match you automatically — with someone in your course if possible.</p>
+      <h1>Zenith Study Partner Match</h1>
+      <p class="subtitle">Enter your details and we'll match you automatically with another Zenith Online Tutorial in your course if possible.</p>
       <form id="apply-form">
         <label for="name">Full name</label>
-        <input id="name" required maxlength="100" placeholder="e.g. Ada Okafor">
+        <input id="name" required maxlength="100" placeholder="e.g. Emmanuel Sopriye">
 
-        <label for="phone">Phone number (with country code)</label>
+        <label for="phone">Whatsapp number (with country code)</label>
         <input id="phone" required placeholder="e.g. +2348012345678">
 
         <label for="course">Course</label>
-        <input id="course" required maxlength="100" placeholder="e.g. Data Structures">
+        <input id="course" required maxlength="100" placeholder="e.g. Medicine & Surgery">
 
-        <button type="submit">Find a partner</button>
+        <button type="submit">Get matched with a partner</button>
         <div class="error hidden" id="apply-error"></div>
       </form>
     </div>
@@ -269,7 +270,7 @@ function renderApplyForm(errorMsg) {
       errBox.textContent = e.message;
       errBox.classList.remove("hidden");
       btn.disabled = false;
-      btn.textContent = "Find a partner";
+      btn.textContent = "Get a Study partner";
     }
   });
 }
@@ -279,7 +280,7 @@ function renderStatusLinkBox(phone) {
   const box = el(`
     <div class="link-box">
       <strong style="font-size:13px;">Your personal status link</strong>
-      <p class="msg" style="margin-top:4px;">Bookmark or save this link — it's the quickest way to check back on your match later.</p>
+      <p class="msg" style="margin-top:4px;">Bookmark or save this link, it's the quickest way to check back if you have been matched later.</p>
       <div class="link-row">
         <input type="text" readonly value="${escapeHtml(link)}" id="status-link-input">
         <button id="copy-link-btn">Copy</button>
@@ -352,7 +353,7 @@ function renderDashboard(student, partner, opts = {}) {
       <div>
         <h1>Hi, ${escapeHtml(student.name)} 👋</h1>
         <p class="subtitle">Course: ${escapeHtml(student.course)} &middot; <span class="pill waiting">Waiting for a partner</span></p>
-        <p class="msg">${opts.justApplied ? "You're in the queue — we'll match you with someone as soon as they apply (same course first, otherwise whoever's next)." : "Still waiting — come back and check this link again later."}</p>
+        <p class="msg">${opts.justApplied ? "You're in the queue, We'll match you with someone as soon as they apply (same course first, otherwise whoever's next)." : "Still waiting — come back and check this link again later."}</p>
       </div>
     `));
     app.appendChild(renderStatusLinkBox(student.phone));
