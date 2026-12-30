@@ -15,6 +15,7 @@
     --border: #e5e7eb;
     --danger: #dc2626;
     --success: #059669;
+    --whatsapp: #25D366;
   }
   * { box-sizing: border-box; }
   body {
@@ -45,7 +46,8 @@
     font-size: 15px;
   }
   input:focus { outline: 2px solid var(--primary); border-color: transparent; }
-  button {
+  button, a.button {
+    display: block;
     margin-top: 20px;
     width: 100%;
     padding: 12px;
@@ -56,8 +58,11 @@
     font-size: 15px;
     font-weight: 600;
     cursor: pointer;
+    text-align: center;
+    text-decoration: none;
+    box-sizing: border-box;
   }
-  button:hover { background: var(--primary-dark); }
+  button:hover, a.button:hover { background: var(--primary-dark); }
   button.secondary {
     background: transparent;
     color: var(--primary);
@@ -65,9 +70,11 @@
     margin-top: 10px;
   }
   button.secondary:hover { background: #eef2ff; }
+  a.button.whatsapp { background: var(--whatsapp); }
+  a.button.whatsapp:hover { background: #1ea952; }
   button:disabled { opacity: 0.6; cursor: not-allowed; }
   .error { color: var(--danger); font-size: 13px; margin-top: 10px; }
-  .msg { font-size: 13px; margin-top: 10px; }
+  .msg { font-size: 13px; margin-top: 10px; color: var(--muted); }
   .pill {
     display: inline-block;
     padding: 2px 10px;
@@ -77,26 +84,36 @@
   }
   .pill.waiting { background: #fef3c7; color: #92400e; }
   .pill.matched { background: #d1fae5; color: #065f46; }
-  .candidate {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 10px 0;
-    border-bottom: 1px solid var(--border);
-  }
-  .candidate:last-child { border-bottom: none; }
-  .candidate button {
-    width: auto;
-    margin: 0;
-    padding: 6px 14px;
-    font-size: 13px;
-  }
   .partner-box {
     margin-top: 16px;
     padding: 16px;
     border-radius: 10px;
     background: #f0fdf4;
     border: 1px solid #bbf7d0;
+  }
+  .link-box {
+    margin-top: 16px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: #f9fafb;
+    border: 1px solid var(--border);
+  }
+  .link-box .link-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .link-box input {
+    flex: 1;
+    font-size: 12px;
+    color: var(--muted);
+    background: white;
+  }
+  .link-box button {
+    width: auto;
+    margin: 0;
+    padding: 8px 14px;
+    font-size: 13px;
   }
   .hidden { display: none; }
   .muted-small { color: var(--muted); font-size: 12px; margin-top: 16px; }
@@ -136,6 +153,11 @@ async function api(path, options = {}) {
 }
 
 function getSavedPhone() {
+  const fromUrl = new URLSearchParams(window.location.search).get("phone");
+  if (fromUrl) {
+    try { localStorage.setItem(STORAGE_KEY, fromUrl); } catch {}
+    return fromUrl;
+  }
   try { return localStorage.getItem(STORAGE_KEY) || ""; } catch { return ""; }
 }
 function savePhone(phone) {
@@ -143,7 +165,37 @@ function savePhone(phone) {
 }
 function clearSavedPhone() {
   try { localStorage.removeItem(STORAGE_KEY); } catch {}
+  const url = new URL(window.location.href);
+  url.searchParams.delete("phone");
+  window.history.replaceState({}, "", url);
 }
+
+function statusLinkFor(phone) {
+  const url = new URL(window.location.href);
+  url.search = "";
+  url.searchParams.set("phone", phone);
+  return url.toString();
+}
+
+function whatsappLink(partnerPhone, message) {
+  const digits = (partnerPhone || "").replace(/[^0-9]/g, "");
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
+function introMessage(myName, course, partnerName) {
+  return `Hi ${partnerName}, my name is ${myName}. I'm an aspirant of ${course}, and you were matched to be my study partner!
+
+A few tips to help us make the most of it:
+- Agree on a regular schedule (e.g. twice a week) and stick to it
+- Set a clear goal for each session
+- Share notes, resources and past questions
+- Take turns explaining concepts out loud — teaching is the best way to learn
+- Check in on each other's progress and keep each other accountable
+
+Looking forward to studying together! 🎓`;
+}
+
+const app_ = app; // (no-op, keeps linter happy about unused var patterns)
 
 async function init() {
   const phone = getSavedPhone();
@@ -169,12 +221,12 @@ function renderApplyForm(errorMsg) {
   app.appendChild(el(`
     <div>
       <h1>Find a Study Partner</h1>
-      <p class="subtitle">Enter your details and we'll match you with someone in the same course.</p>
+      <p class="subtitle">Enter your details and we'll match you automatically — with someone in your course if possible.</p>
       <form id="apply-form">
         <label for="name">Full name</label>
         <input id="name" required maxlength="100" placeholder="e.g. Ada Okafor">
 
-        <label for="phone">Phone number</label>
+        <label for="phone">Phone number (with country code)</label>
         <input id="phone" required placeholder="e.g. +2348012345678">
 
         <label for="course">Course</label>
@@ -210,7 +262,9 @@ function renderApplyForm(errorMsg) {
         body: JSON.stringify({ name, phone, course }),
       });
       savePhone(data.student.phone);
-      renderDashboard(data.student, null);
+      const url = statusLinkFor(data.student.phone);
+      window.history.replaceState({}, "", url);
+      renderDashboard(data.student, data.partner, { justApplied: true });
     } catch (e) {
       errBox.textContent = e.message;
       errBox.classList.remove("hidden");
@@ -220,10 +274,38 @@ function renderApplyForm(errorMsg) {
   });
 }
 
-function renderDashboard(student, partner) {
+function renderStatusLinkBox(phone) {
+  const link = statusLinkFor(phone);
+  const box = el(`
+    <div class="link-box">
+      <strong style="font-size:13px;">Your personal status link</strong>
+      <p class="msg" style="margin-top:4px;">Bookmark or save this link — it's the quickest way to check back on your match later.</p>
+      <div class="link-row">
+        <input type="text" readonly value="${escapeHtml(link)}" id="status-link-input">
+        <button id="copy-link-btn">Copy</button>
+      </div>
+    </div>
+  `);
+  box.querySelector("#copy-link-btn").addEventListener("click", async (ev) => {
+    const input = box.querySelector("#status-link-input");
+    try {
+      await navigator.clipboard.writeText(input.value);
+      ev.target.textContent = "Copied!";
+      setTimeout(() => { ev.target.textContent = "Copy"; }, 1500);
+    } catch {
+      input.select();
+    }
+  });
+  return box;
+}
+
+function renderDashboard(student, partner, opts = {}) {
   app.innerHTML = "";
 
   if (student.status === "matched" && partner) {
+    const message = introMessage(student.name, student.course, partner.name);
+    const waLink = whatsappLink(partner.phone, message);
+
     app.appendChild(el(`
       <div>
         <h1>Hi, ${escapeHtml(student.name)} 👋</h1>
@@ -233,42 +315,48 @@ function renderDashboard(student, partner) {
           ${escapeHtml(partner.name)}<br>
           ${escapeHtml(partner.phone)}
         </div>
-        <button class="secondary" id="reset-btn">Find someone else instead</button>
-        <p class="muted-small">
-          <a class="link-btn" id="not-me-link">Not you? Use a different phone number</a>
-        </p>
       </div>
     `));
-    document.getElementById("reset-btn").addEventListener("click", async () => {
+    const waBtn = el(`<a class="button whatsapp" target="_blank" rel="noopener">Message ${escapeHtml(partner.name)} on WhatsApp</a>`);
+    waBtn.href = waLink;
+    app.appendChild(waBtn);
+
+    const resetBtn = el(`<button class="secondary" id="reset-btn">Find someone else instead</button>`);
+    app.appendChild(resetBtn);
+    resetBtn.addEventListener("click", async () => {
       await api("/reset", { method: "POST", body: JSON.stringify({ phone: student.phone }) });
       init();
     });
+
+    app.appendChild(renderStatusLinkBox(student.phone));
+    app.appendChild(el(`<p class="muted-small"><a class="link-btn" id="not-me-link">Not you? Use a different phone number</a></p>`));
+
   } else if (student.status === "matched" && !partner) {
     app.appendChild(el(`
       <div>
         <h1>Hi, ${escapeHtml(student.name)} 👋</h1>
         <p class="subtitle">Course: ${escapeHtml(student.course)}</p>
-        <p class="msg">You were matched, but we couldn't find your partner's details right now. Try again shortly, or look for someone new.</p>
-        <button class="secondary" id="reset-btn">Find someone else instead</button>
+        <p class="msg">You were matched, but we couldn't find your partner's details right now. Try refreshing shortly.</p>
       </div>
     `));
-    document.getElementById("reset-btn").addEventListener("click", async () => {
+    const resetBtn = el(`<button class="secondary" id="reset-btn">Find someone else instead</button>`);
+    app.appendChild(resetBtn);
+    resetBtn.addEventListener("click", async () => {
       await api("/reset", { method: "POST", body: JSON.stringify({ phone: student.phone }) });
       init();
     });
+    app.appendChild(renderStatusLinkBox(student.phone));
+
   } else {
     app.appendChild(el(`
       <div>
         <h1>Hi, ${escapeHtml(student.name)} 👋</h1>
         <p class="subtitle">Course: ${escapeHtml(student.course)} &middot; <span class="pill waiting">Waiting for a partner</span></p>
-        <button id="find-btn">See who's waiting</button>
-        <div id="candidates"></div>
-        <p class="muted-small">
-          <a class="link-btn" id="not-me-link">Not you? Use a different phone number</a>
-        </p>
+        <p class="msg">${opts.justApplied ? "You're in the queue — we'll match you with someone as soon as they apply (same course first, otherwise whoever's next)." : "Still waiting — come back and check this link again later."}</p>
       </div>
     `));
-    document.getElementById("find-btn").addEventListener("click", () => loadCandidates(student.phone));
+    app.appendChild(renderStatusLinkBox(student.phone));
+    app.appendChild(el(`<p class="muted-small"><a class="link-btn" id="not-me-link">Not you? Use a different phone number</a></p>`));
   }
 
   const notMe = document.getElementById("not-me-link");
@@ -277,44 +365,6 @@ function renderDashboard(student, partner) {
       clearSavedPhone();
       renderApplyForm();
     });
-  }
-}
-
-async function loadCandidates(myPhone) {
-  const box = document.getElementById("candidates");
-  box.innerHTML = "<p class=\"msg\">Loading…</p>";
-  try {
-    const data = await api("/candidates?phone=" + encodeURIComponent(myPhone));
-    if (data.candidates.length === 0) {
-      box.innerHTML = `<p class="msg">No one else is waiting in "${escapeHtml(data.course)}" right now. Check back later!</p>`;
-      return;
-    }
-    box.innerHTML = "";
-    data.candidates.forEach((c) => {
-      const row = el(`
-        <div class="candidate">
-          <span>${escapeHtml(c.name)}</span>
-          <button data-phone="${escapeHtml(c.phone)}">Pick</button>
-        </div>
-      `);
-      row.querySelector("button").addEventListener("click", async (ev) => {
-        ev.target.disabled = true;
-        ev.target.textContent = "Matching…";
-        try {
-          await api("/match", {
-            method: "POST",
-            body: JSON.stringify({ phone: myPhone, partner_phone: c.phone }),
-          });
-          init();
-        } catch (e) {
-          box.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
-          setTimeout(() => loadCandidates(myPhone), 1500);
-        }
-      });
-      box.appendChild(row);
-    });
-  } catch (e) {
-    box.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
   }
 }
 
